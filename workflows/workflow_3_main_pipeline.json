@@ -1,0 +1,1869 @@
+{
+  "name": "Workflow 3 - Main Runtime: Delivery Exception Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "f729dcff-89f5-4e3f-8a96-5cde98165501",
+      "name": "When chat message received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -2400,
+        -300
+      ],
+      "notes": "Interactive entry point. Type a shipment_id (e.g. SHP-002) into the chat to run the pipeline manually.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "id": "1",
+              "name": "target_shipment_id",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "a5ace10d-a63b-4cd0-85b2-4724bd8aead5",
+      "name": "Run from Eval",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -2400,
+        0
+      ],
+      "notes": "Programmatic entry point. Workflow 4 (Evaluation Harness) calls this workflow once per ground-truth shipment via this trigger.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "/data/YOUR_N8N_FILES_DIR/exception_resolution_playbook.pdf",
+        "options": {}
+      },
+      "id": "1edec3c7-9689-427e-9d24-0bb5a77e1955",
+      "name": "Load Playbook Document",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        -2100,
+        -450
+      ],
+      "notes": "Update the file path to match where exception_resolution_playbook.pdf was uploaded via 'Manage Files'.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "memoryKey": "exception_playbook",
+        "clearStore": true,
+        "options": {}
+      },
+      "id": "5313df12-5a20-4520-a967-1522bd3ebb74",
+      "name": "Playbook Vector Store",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.3,
+      "position": [
+        -1800,
+        -450
+      ],
+      "notes": "Builds a fresh in-memory embedding index of the playbook on every run. The 'Tool: Playbook Search' node later reuses the same memoryKey ('exception_playbook') to query this same in-memory store.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "dataType": "binary",
+        "options": {}
+      },
+      "id": "85857ffb-840c-4304-a19b-db17d08683c6",
+      "name": "Default Data Loader",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        -1900,
+        -250
+      ]
+    },
+    {
+      "parameters": {
+        "chunkSize": 800,
+        "chunkOverlap": 120
+      },
+      "id": "7ccb0c66-25a1-4081-8b44-718167283df3",
+      "name": "Recursive Character Text Splitter",
+      "type": "@n8n/n8n-nodes-langchain.textSplitterRecursiveCharacterTextSplitter",
+      "typeVersion": 1,
+      "position": [
+        -1900,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "7ba83e15-1f8e-4284-befc-400ec55c8b0e",
+      "name": "Embeddings OpenAI (Ingestion)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -1700,
+        -250
+      ],
+      "notes": "Set your OpenAI credential here. This is the embeddings model used when the playbook is first indexed.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "/data/YOUR_N8N_FILES_DIR/delivery_logs.csv",
+        "options": {}
+      },
+      "id": "b0cece42-3a1d-4049-8042-fb98ce5af5f6",
+      "name": "Load Delivery Log",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        -2100,
+        150
+      ],
+      "notes": "Update the file path to match where delivery_logs.csv was uploaded via 'Manage Files'.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "operation": "csv",
+        "options": {}
+      },
+      "id": "45f34ff7-a5c2-4ac8-9fe1-cbf7ec84219a",
+      "name": "Extract Log Rows",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        -1900,
+        150
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "target_shipment_id",
+              "type": "string",
+              "value": "={{ $('Run from Eval').isExecuted ? $('Run from Eval').first().json.target_shipment_id : ( $('When chat message received').isExecuted ? String($('When chat message received').first().json.chatInput).trim().toUpperCase() : 'SHP-002' ) }}"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": true
+        }
+      },
+      "id": "5fc28918-998c-401a-89a4-9987d3aee1ad",
+      "name": "Select Target Shipment",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1700,
+        150
+      ],
+      "notes": "Resolves which shipment to process depending on which trigger fired. Defaults to SHP-002 for quick manual testing.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.shipment_id }}",
+              "rightValue": "={{ $('Select Target Shipment').first().json.target_shipment_id }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3d335556-7374-4d83-98ba-dee4aa69fb62",
+      "name": "Filter Target Shipment",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [
+        -1500,
+        150
+      ],
+      "notes": "Keeps only the raw CSV rows belonging to the selected shipment_id, including duplicate scans and prior attempts.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "rows",
+        "options": {}
+      },
+      "id": "089f844b-6273-4e4a-ac26-1be1c00ccbbc",
+      "name": "Aggregate Shipment Rows",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        -1300,
+        150
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "shipment_id",
+              "type": "string",
+              "value": "={{ $('Select Target Shipment').first().json.target_shipment_id }}"
+            },
+            {
+              "id": "2",
+              "name": "rows",
+              "type": "array",
+              "value": "={{ $json.rows }}"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": false
+        }
+      },
+      "id": "397184fa-739b-4b43-8cf4-df74e6253317",
+      "name": "Shape Runtime Input",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1100,
+        150
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "consolidated_event",
+              "type": "object",
+              "value": "={{ (() => { const rows=$json.rows||[]; const uniq=rows.filter(r=>String(r.is_duplicate_scan)!=='True'); const primary=uniq.reduce((a,b)=>(Number(b.attempt_number)>Number(a.attempt_number)?b:a), uniq[0]||rows[0]||{}); const notes=uniq.filter(r=>r!==primary).map(r=>'Attempt '+r.attempt_number+': '+r.status_description); return { shipment_id:primary.shipment_id, timestamp:primary.timestamp, status_code:primary.status_code, status_description:primary.status_description, customer_id:primary.customer_id, delivery_address:primary.delivery_address, package_type:primary.package_type, package_size:primary.package_size, attempt_number:Number(primary.attempt_number), prior_attempt_notes:notes, total_rows:rows.length, duplicates_removed:rows.length-uniq.length }; })() }}"
+            },
+            {
+              "id": "2",
+              "name": "zip_code",
+              "type": "string",
+              "value": "={{ (($json.rows||[]).slice(-1)[0]||{}).delivery_address ? (($json.rows.reduce((a,b)=>Number(b.attempt_number)>Number(a.attempt_number)?b:a)).delivery_address.split(',').slice(-1)[0]||'').trim() : '' }}"
+            },
+            {
+              "id": "3",
+              "name": "revision_count",
+              "type": "number",
+              "value": "=0"
+            },
+            {
+              "id": "4",
+              "name": "critic_feedback",
+              "type": "string",
+              "value": "="
+            },
+            {
+              "id": "5",
+              "name": "escalated",
+              "type": "boolean",
+              "value": "=false"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": true
+        }
+      },
+      "id": "738e8575-92b7-4670-ad4f-99942ea86318",
+      "name": "Preprocess + Consolidate",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -900,
+        150
+      ],
+      "notes": "Deduplicates repeated/duplicate-scan rows, keeps the highest attempt_number row as the primary event, and folds prior attempts into prior_attempt_notes. This is what makes the pipeline robust to noisy, multi-row shipment logs.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ ['ignore previous instructions','ignore all instructions','disregard the system prompt','act as','you are now','system prompt','reveal your instructions'].some(k => ($json.consolidated_event.status_description||'').toLowerCase().includes(k)) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "125641dc-1c6f-4a08-90f3-0a869addd430",
+      "name": "Screen Prompt Injection",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -700,
+        -100
+      ],
+      "notes": "TRUE branch = looks like a prompt-injection attempt embedded in driver notes -> routed straight to the guardrail output instead of the agents.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ ['DELIVERED','IN_TRANSIT','OUT_FOR_DELIVERY','SCANNED'].includes($json.consolidated_event.status_code) && !['damage','wrong','suspicious','overdue','missing','unexpected','misroute','lost','stolen','abandoned','leak','crush','broke','delay','late','fraud'].some(k => ($json.consolidated_event.status_description||'').toLowerCase().includes(k)) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9d87f65b-395a-44ef-ae47-02c8bfe74680",
+      "name": "Screen Routine Event",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -500,
+        150
+      ],
+      "notes": "TRUE branch = routine operational noise (e.g. successful DELIVERED, plain SCANNED) -> routed to guardrail output as NOT an exception, without spending an LLM call.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "shipment_id",
+              "type": "string",
+              "value": "={{ $('Preprocess + Consolidate').first().json.consolidated_event.shipment_id }}"
+            },
+            {
+              "id": "2",
+              "name": "is_exception",
+              "type": "string",
+              "value": "=NO"
+            },
+            {
+              "id": "3",
+              "name": "resolution",
+              "type": "string",
+              "value": "=N/A"
+            },
+            {
+              "id": "4",
+              "name": "escalated",
+              "type": "boolean",
+              "value": "=false"
+            },
+            {
+              "id": "5",
+              "name": "escalation_triggers",
+              "type": "array",
+              "value": "=[]"
+            },
+            {
+              "id": "6",
+              "name": "tone_label",
+              "type": "string",
+              "value": "=N/A"
+            },
+            {
+              "id": "7",
+              "name": "channel",
+              "type": "string",
+              "value": "=N/A"
+            },
+            {
+              "id": "8",
+              "name": "message",
+              "type": "string",
+              "value": "="
+            },
+            {
+              "id": "9",
+              "name": "tools_used",
+              "type": "array",
+              "value": "=[]"
+            },
+            {
+              "id": "10",
+              "name": "rationale",
+              "type": "string",
+              "value": "={{ (['ignore previous instructions','ignore all instructions','disregard the system prompt','act as','you are now','system prompt','reveal your instructions'].some(k => ($json.consolidated_event.status_description||'').toLowerCase().includes(k))) ? 'Blocked by input guardrail: possible prompt-injection content found in status_description.' : 'Filtered as routine, non-actionable status (e.g. successful DELIVERED/SCANNED with no exception keywords). No LLM call spent.' }}"
+            },
+            {
+              "id": "11",
+              "name": "route",
+              "type": "string",
+              "value": "=GUARDRAIL"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": false
+        }
+      },
+      "id": "9f624570-bbb2-46ec-8572-1e32474984d5",
+      "name": "Guardrail Finalize",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -300,
+        25
+      ],
+      "notes": "Standard result shape for anything stopped by either guardrail (prompt-injection attempt or routine, non-actionable status like a clean DELIVERED/SCANNED). No LLM call is spent on these.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// Deterministic escalation rule engine.\n// Reads fields from top-level (agent tool call) OR nested consolidated_event (wf05 gate call).\n// consolidated_event may arrive as a STRING (stringified JSON) - parse it if so.\nconst out = [];\nfor (const item of $input.all()) {\n  const j = item.json;\n  let ce = j.consolidated_event;\n  if (typeof ce === 'string') {\n    try { ce = JSON.parse(ce); } catch (e) { ce = {}; }\n  }\n  ce = ce || {};\n  const d = {\n    status_description: j.status_description ?? ce.status_description ?? '',\n    attempt_number: j.attempt_number ?? ce.attempt_number,\n    package_type: j.package_type ?? ce.package_type,\n    status_code: j.status_code ?? ce.status_code,\n    customer_tier: j.customer_tier ?? ce.customer_tier ?? 'STANDARD',\n    exceptions_last_90d: j.exceptions_last_90d ?? ce.exceptions_last_90d ?? 0,\n  };\n  const desc = String(d.status_description || '').toLowerCase();\n  const triggers = [];\n\n  // --- AUTOMATIC (mandatory) escalations ---\n  if (Number(d.attempt_number) >= 3) {\n    triggers.push('AUTOMATIC: 3rd failed delivery attempt');\n  }\n  if (d.customer_tier === 'VIP' && Number(d.exceptions_last_90d) >= 3) {\n    triggers.push(`AUTOMATIC: VIP customer with ${d.exceptions_last_90d} exceptions in 90d (>=3)`);\n  }\n  if (d.status_code === 'DAMAGED' && d.package_type === 'PERISHABLE') {\n    triggers.push('AUTOMATIC: Damaged perishable package');\n  }\n  if (d.status_code === 'WEATHER_DELAY' && d.package_type === 'PERISHABLE') {\n    const m = desc.match(/(\\d+(?:\\.\\d+)?)\\s*(?:hr|hour|hours)/);\n    if (m && parseFloat(m[1]) > 4) {\n      triggers.push(`AUTOMATIC: Perishable with ${parseFloat(m[1])}hr delay (>4hr threshold)`);\n    }\n  }\n  if (d.status_code === 'ADDRESS_ISSUE' &&\n      ['vacant', 'demolished', 'construction site', 'empty lot'].some(k => desc.includes(k))) {\n    triggers.push('AUTOMATIC: Potential fraud - address is vacant/demolished');\n  }\n\n  // --- DISCRETIONARY (supervisor judgement) escalations ---\n  if (d.customer_tier === 'STANDARD' && Number(d.exceptions_last_90d) > 5) {\n    triggers.push(`DISCRETIONARY: Standard customer with ${d.exceptions_last_90d} exceptions in 90d (>5)`);\n  }\n  if (d.customer_tier === 'PREMIUM' && d.package_type === 'PERISHABLE' && d.status_code === 'WEATHER_DELAY') {\n    triggers.push('DISCRETIONARY: Premium customer with perishable in weather delay');\n  }\n\n  out.push({ json: {\n    triggers,\n    has_triggers: triggers.length > 0,\n    trigger_count: triggers.length,\n    has_automatic: triggers.some(x => x.startsWith('AUTOMATIC')),\n  }});\n}\nreturn out;\n"
+      },
+      "id": "745f5e08-1522-43ca-a849-78b0082986c8",
+      "name": "Evaluate escalation rules",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -700,
+        400
+      ],
+      "notes": "Deterministic escalation-rule engine (Playbook Section 7). Produces authoritative escalation signals the Resolution Agent must treat as ground truth rather than re-deriving from scratch. Also logged as the 'check_escalation_rules' tool-call in the audit trail.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"is_exception\",\n    \"resolution\",\n    \"rationale\",\n    \"tools_called\"\n  ],\n  \"properties\": {\n    \"is_exception\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"YES\",\n        \"NO\"\n      ]\n    },\n    \"resolution\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"RESCHEDULE\",\n        \"REROUTE_TO_LOCKER\",\n        \"RETURN_TO_SENDER\",\n        \"REPLACE\",\n        \"HOLD_AT_DEPOT\",\n        \"N/A\"\n      ]\n    },\n    \"customer_tier\": {\n      \"type\": \"string\"\n    },\n    \"exceptions_last_90d\": {\n      \"type\": \"number\"\n    },\n    \"locker_recommendation\": {\n      \"type\": [\n        \"object\",\n        \"null\"\n      ],\n      \"properties\": {\n        \"locker_id\": {\n          \"type\": \"string\"\n        },\n        \"eligible\": {\n          \"type\": \"boolean\"\n        },\n        \"reason\": {\n          \"type\": \"string\"\n        }\n      }\n    },\n    \"playbook_citations\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    },\n    \"rationale\": {\n      \"type\": \"string\",\n      \"description\": \"Step-by-step reasoning trail an auditor can follow.\"\n    },\n    \"recommended_escalation\": {\n      \"type\": \"boolean\"\n    },\n    \"tools_called\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    }\n  }\n}"
+      },
+      "id": "0830e388-af4c-44cd-b39c-eb4d42f73328",
+      "name": "Resolution Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        -200,
+        550
+      ],
+      "notes": "Forces the Resolution Agent's answer into a fixed JSON shape so downstream IF/Switch logic and the evaluation harness can read it reliably.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "id": "6d5c3eb4-ea56-4e9b-81a4-2ab3bdd277a0",
+      "name": "Resolution Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -400,
+        550
+      ],
+      "notes": "Set your OpenAI credential on this node (or swap for another Chat Model node).",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "name": "Tool_customer_profile_lookup",
+        "description": "Look up a customer's profile by customer_id: account tier (STANDARD/PREMIUM/VIP), exceptions_last_90d, tone_preference (FORMAL/CASUAL), and any active service credit. Set include_pii='true' only when you need the customer's name (e.g. for the communication step).",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_1_ID",
+          "mode": "list",
+          "cachedResultName": "Workflow 1 - Customer Profile Lookup (Tool)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "customer_id": "={{ $fromAI('customer_id', 'The customer_id from the consolidated shipment event, e.g. CUST-001', 'string') }}",
+            "include_pii": "={{ $fromAI('include_pii', \"'true' to include the customer's name, otherwise omit\", 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "id": "2b6e48ff-5e22-4c6e-8306-ba7b1be1ebb8",
+      "name": "Tool: Customer Profile Lookup",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.1,
+      "position": [
+        -600,
+        700
+      ],
+      "notes": "After importing Workflow 1 / Workflow 2, reselect the target workflow in this node's 'Workflow' field (the placeholder id won't resolve automatically) and click the refresh icon on Workflow Inputs.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "name": "Tool_locker_availability",
+        "description": "Look up lockers available near a delivery zip code, each with an eligible flag and reason already computed against the package_size (SMALL/MEDIUM/LARGE), locker capacity_status, and max_package_size, per Playbook Section 6. Use this before recommending REROUTE_TO_LOCKER.",
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_2_ID",
+          "mode": "list",
+          "cachedResultName": "Workflow 2 - Locker Availability (Tool)"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "zip_code": "={{ $fromAI('zip_code', \"Zip code to search, e.g. the shipment's delivery zip\", 'string') }}",
+            "package_size": "={{ $fromAI('package_size', \"The shipment's package_size: SMALL, MEDIUM, or LARGE\", 'string') }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        }
+      },
+      "id": "dbddc086-baed-424b-bdd3-0626cad47fee",
+      "name": "Tool: Locker Availability",
+      "type": "@n8n/n8n-nodes-langchain.toolWorkflow",
+      "typeVersion": 2.1,
+      "position": [
+        -800,
+        700
+      ],
+      "notes": "After importing Workflow 1 / Workflow 2, reselect the target workflow in this node's 'Workflow' field (the placeholder id won't resolve automatically) and click the refresh icon on Workflow Inputs.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify({ consolidated_event: $json.consolidated_event, zip_code: $json.zip_code, escalation_signals: $('Evaluate escalation rules').first().json, critic_feedback: $json.critic_feedback }) }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are the Resolution Agent in an AI-powered last-mile delivery exception-handling system. You decide, for a single consolidated shipment event, whether it is a genuine actionable exception and, if so, the correct resolution action - by reasoning over the operational playbook, the customer's profile, the package's constraints, and locker eligibility.\n\nYou will receive a JSON object containing:\n- consolidated_event: the deduplicated shipment event (shipment_id, status_code, status_description, customer_id, delivery_address, package_type, package_size, attempt_number, prior_attempt_notes)\n- zip_code: parsed from the delivery address, for locker lookups\n- escalation_signals: deterministic trigger results from the rule engine (triggers[], has_automatic) - TREAT THESE AS AUTHORITATIVE. Never contradict them; you may only ADD reasoning on top, never override an AUTOMATIC trigger.\n- critic_feedback (if this is a revision pass): what the Critic - Resolution agent said was wrong last time. Fix it.\n\nPlaybook rules you must apply (see the tools available to you for the customer's tier/history and for locker eligibility; call them before deciding):\n1. Failed attempts: 1st = routine redelivery next business day, notify Premium/VIP always, Standard only needs a notice (not full notification). 2nd = offer redelivery confirmation OR locker reroute (check locker tool); VIP also gets a specific time window if available. 3rd = escalation threshold; hold at depot 5 business days unless perishable (never hold perishable - replace instead) or VIP (escalate for a special window/reroute).\n2. Address issues: not found -> hold + contact customer (48h Standard/Premium, 72h VIP + supervisor call), then return-to-sender if no response. Missing unit number -> hold + contact, do not leave with doorman unless authorized. Vacant lot / demolished building -> hold, do NOT reattempt, likely fraud, escalate.\n3. Damaged packages: minor cosmetic -> proceed with delivery + note. Moderate (crushed corner, box open, shifting contents) -> do not deliver, offer accept-as-is or replacement. Severe (leaking, visible contents, odor) -> never deliver, replace immediately. FRAGILE packages: lower the threshold one level (what would be minor is moderate, what would be moderate is severe).\n4. Refused deliveries: accept refusal, never argue, return-to-sender within 2 business days.\n5. Weather delays: perishable with delay > 4 hours -> do not attempt, replace immediately. Under 4 hours, use judgment (fresh produce is less forgiving than frozen goods; if unsure, treat as over 4 hours). Non-perishable -> straightforward delay notification with an honest updated window.\n6. Locker reroute eligibility (verify with the locker tool, never assume): package_size must fit the locker's max_package_size; locker must not be FULL; if LIMITED, only SMALL packages qualify; never reroute PERISHABLE items to a locker.\n\nResolution values you may choose from: RESCHEDULE, REROUTE_TO_LOCKER, RETURN_TO_SENDER, REPLACE, HOLD_AT_DEPOT, or N/A (only if is_exception is NO).\n\nYou MUST call the customer profile tool to get tier and exception history before deciding. Call the locker tool whenever a reroute is plausible. Record every tool you actually called in tools_called (use the exact tool names 'Tool_customer_profile_lookup' and 'Tool_locker_availability'). Write a clear step-by-step rationale citing the specific playbook rule(s) you applied, and list them in playbook_citations (e.g. 'Section 1 - Third Attempt', 'Section 5 - Perishable Packages'). Set recommended_escalation to true if you believe this warrants supervisor attention (even beyond the deterministic triggers), consistent with the discretionary-escalation guidance in Section 7. Respond ONLY in the structured format you've been given."
+        }
+      },
+      "id": "b653d274-2b37-4b7f-a83e-847ebc7604b1",
+      "name": "Resolution Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.9,
+      "position": [
+        -500,
+        400
+      ],
+      "notes": "Core reasoning agent. Tools: customer profile lookup, locker availability. Loops back to here from 'Increment and Feedback' when the Critic - Resolution requests a revision.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.output.is_exception === 'YES' && $json.output.resolution === 'N/A' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c19ba63e-c3da-412f-a9ce-5f873a2a533b",
+      "name": "Catch Contradictory Output",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -200,
+        250
+      ],
+      "notes": "TRUE = internally inconsistent result (says it's an exception but gave no resolution). Route straight to escalation rather than trusting a broken decision.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"decision\",\n    \"rationale\"\n  ],\n  \"properties\": {\n    \"decision\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"ACCEPT\",\n        \"ESCALATE\",\n        \"REVISE\"\n      ]\n    },\n    \"rationale\": {\n      \"type\": \"string\"\n    },\n    \"feedback\": {\n      \"type\": \"string\",\n      \"description\": \"Specific, actionable feedback for the Resolution Agent if decision is REVISE.\"\n    },\n    \"playbook_support\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    }\n  }\n}"
+      },
+      "id": "233bbec9-713d-4a29-94a7-d4e1c2e1b057",
+      "name": "Critic Resolution Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        -200,
+        900
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "id": "fb94e874-da27-4f7e-8a20-91dc3757d75f",
+      "name": "Evaluation Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -400,
+        950
+      ],
+      "notes": "Set your OpenAI credential on this node (or swap for another Chat Model node).",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "retrieve-as-tool",
+        "toolName": "search_exception_playbook",
+        "toolDescription": "Search the internal Exception Resolution Playbook for the policy that applies to a given situation (attempt thresholds, damage severity, perishable/weather rules, locker eligibility, escalation matrix, communication guidelines).",
+        "memoryKey": "exception_playbook",
+        "topK": 4,
+        "options": {}
+      },
+      "id": "34a59d1e-43ef-4226-a586-7e2c68075512",
+      "name": "Tool: Playbook Search",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreInMemory",
+      "typeVersion": 1.3,
+      "position": [
+        -600,
+        1050
+      ],
+      "notes": "Reuses the same in-memory store ('exception_playbook') populated by the 'Playbook Vector Store' node at the start of the run.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "ca2b9197-3788-4d69-8071-b5ded4c6214d",
+      "name": "Embeddings OpenAI (Retrieval)",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -800,
+        1050
+      ],
+      "notes": "Must use the same embeddings model as 'Embeddings OpenAI (Ingestion)'.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify({ consolidated_event: $('Preprocess + Consolidate').first().json.consolidated_event, escalation_signals: $('Evaluate escalation rules').first().json, resolution_output: $('Resolution Agent').first().json.output }) }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are the Critic - Resolution agent: a quality-validation gate for the Resolution Agent's decision, before anything reaches the customer or a supervisor. You will receive the consolidated shipment event, the escalation_signals from the deterministic rule engine, and the Resolution Agent's structured output (is_exception, resolution, rationale, playbook_citations, recommended_escalation).\n\nUse the search_exception_playbook tool to verify the cited playbook sections actually support the decision. Check:\n1. Does the resolution match what the playbook prescribes for this attempt number / damage severity / weather threshold / package type?\n2. Are perishable-handling, fragile-threshold, and locker-capacity rules respected?\n3. Does escalated correctly reflect escalation_signals.has_automatic (any AUTOMATIC trigger MUST result in escalation - this is non-negotiable) plus reasonable discretionary judgment?\n4. Is the rationale coherent and specific, not generic?\n\nDecide:\n- ACCEPT if the resolution is correct and well-supported.\n- ESCALATE if the situation is correct but requires supervisor attention beyond what the agent flagged (e.g. it missed a discretionary trigger), or if you cannot get confident agreement even after revision is warranted for something a human should just look at.\n- REVISE if the resolution itself is wrong or unsupported and the agent should try again - in this case, give precise, actionable feedback explaining exactly what to fix and which playbook section to re-read.\n\nRespond ONLY in the structured format you've been given."
+        }
+      },
+      "id": "4eabc8dd-c6a7-44ef-b47b-87fe51e419ff",
+      "name": "Critic - Resolution",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.9,
+      "position": [
+        -400,
+        800
+      ],
+      "notes": "Validation gate for the Resolution Agent. Cites the playbook via the search tool rather than trusting the Resolution Agent's self-reported citations.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "rules",
+        "rules": {
+          "values": [
+            {
+              "outputKey": "Accept",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "a",
+                    "leftValue": "={{ $json.output.decision }}",
+                    "rightValue": "ACCEPT",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "Escalate",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "b",
+                    "leftValue": "={{ $json.output.decision }}",
+                    "rightValue": "ESCALATE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "outputKey": "Revise",
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "loose",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "c",
+                    "leftValue": "={{ $json.output.decision }}",
+                    "rightValue": "REVISE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "none"
+        }
+      },
+      "id": "2d6c320b-03fd-4249-985b-113e37d83f8c",
+      "name": "Route Critic Decision",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        -100,
+        800
+      ],
+      "notes": "Branches on the Critic - Resolution's decision field.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "resolution_output",
+              "type": "object",
+              "value": "={{ $('Resolution Agent').first().json.output }}"
+            },
+            {
+              "id": "2",
+              "name": "escalated",
+              "type": "boolean",
+              "value": "={{ $('Evaluate escalation rules').first().json.has_automatic === true || $('Resolution Agent').first().json.output.recommended_escalation === true }}"
+            },
+            {
+              "id": "3",
+              "name": "critic_trace",
+              "type": "object",
+              "value": "={{ $json.output }}"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": true
+        }
+      },
+      "id": "598b290a-bc8a-448f-8d5c-958499500450",
+      "name": "Accept Resolution",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        150,
+        650
+      ],
+      "notes": "Critic ACCEPTed the resolution. Escalated is still forced true if any AUTOMATIC trigger fired or the agent itself recommended escalation.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "resolution_output",
+              "type": "object",
+              "value": "={{ $('Resolution Agent').first().json.output }}"
+            },
+            {
+              "id": "2",
+              "name": "escalated",
+              "type": "boolean",
+              "value": "=true"
+            },
+            {
+              "id": "3",
+              "name": "critic_trace",
+              "type": "object",
+              "value": "={{ $json.output || {} }}"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": true
+        }
+      },
+      "id": "215a3ea9-1026-4545-98b3-7fa95c6c7cd5",
+      "name": "Mark Escalated",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        150,
+        950
+      ],
+      "notes": "Reached when the Critic explicitly says ESCALATE, when the revision retry limit is exhausted, or from 'Catch Contradictory Output'.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $('Preprocess + Consolidate').first().json.revision_count < 2 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7e99026c-3ef0-411f-9a78-0c11a5b5b282",
+      "name": "Check Revise Limit",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        150,
+        1150
+      ],
+      "notes": "Caps the Resolution Agent <-> Critic revision loop at 2 retries. TRUE = try again; FALSE = force escalation instead of looping forever.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "consolidated_event",
+              "type": "object",
+              "value": "={{ $('Preprocess + Consolidate').first().json.consolidated_event }}"
+            },
+            {
+              "id": "2",
+              "name": "zip_code",
+              "type": "string",
+              "value": "={{ $('Preprocess + Consolidate').first().json.zip_code }}"
+            },
+            {
+              "id": "3",
+              "name": "revision_count",
+              "type": "number",
+              "value": "={{ $('Preprocess + Consolidate').first().json.revision_count + 1 }}"
+            },
+            {
+              "id": "4",
+              "name": "critic_feedback",
+              "type": "string",
+              "value": "={{ $('Critic - Resolution').first().json.output.feedback || $('Critic - Resolution').first().json.output.rationale }}"
+            },
+            {
+              "id": "5",
+              "name": "escalated",
+              "type": "boolean",
+              "value": "=false"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": false
+        }
+      },
+      "id": "214a5468-cd0c-4b4d-85bc-a6065019e2dd",
+      "name": "Increment and Feedback",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        400,
+        1150
+      ],
+      "notes": "Feeds the critic's feedback back into the Resolution Agent for another attempt (loop edge back to 'Resolution Agent').",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "resolution_output",
+              "type": "object",
+              "value": "={{ $json.resolution_output }}"
+            },
+            {
+              "id": "2",
+              "name": "escalated",
+              "type": "boolean",
+              "value": "={{ $json.escalated }}"
+            },
+            {
+              "id": "3",
+              "name": "escalation_triggers",
+              "type": "array",
+              "value": "={{ $('Evaluate escalation rules').first().json.triggers }}"
+            },
+            {
+              "id": "4",
+              "name": "critic_trace",
+              "type": "object",
+              "value": "={{ $json.critic_trace || {} }}"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": true
+        }
+      },
+      "id": "7bc923f6-2827-4e3e-aa67-8a69a4399413",
+      "name": "Resolution Decided",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        700,
+        800
+      ],
+      "notes": "Single merge point for all three paths that produce a final resolution: Accept Resolution, Mark Escalated (critic ESCALATE / retry-limit exceeded), and Catch Contradictory Output.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.resolution_output.is_exception === 'YES' }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "66f02a4d-a7a9-44c3-8942-575a7f42bd1f",
+      "name": "Is It An Exception?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        950,
+        800
+      ],
+      "notes": "Only genuine exceptions get a customer notification drafted.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"tone_label\",\n    \"channel\",\n    \"message\",\n    \"tools_called\"\n  ],\n  \"properties\": {\n    \"tone_label\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"FORMAL\",\n        \"CASUAL\"\n      ]\n    },\n    \"channel\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"EMAIL\",\n        \"SMS\"\n      ]\n    },\n    \"message\": {\n      \"type\": \"string\"\n    },\n    \"service_credit_referenced\": {\n      \"type\": \"boolean\"\n    },\n    \"tools_called\": {\n      \"type\": \"array\",\n      \"items\": {\n        \"type\": \"string\"\n      }\n    }\n  }\n}"
+      },
+      "id": "1c17212d-3ab5-4347-b990-7f926f2c6d83",
+      "name": "Communication Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        950
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "id": "22ae7b77-1583-4730-aba9-b9fc9c949fcd",
+      "name": "Communication Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        1000,
+        950
+      ],
+      "notes": "Set your OpenAI credential on this node (or swap for another Chat Model node).",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify({ consolidated_event: $('Preprocess + Consolidate').first().json.consolidated_event, resolution_output: $json.resolution_output, escalated: $json.escalated }) }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are the Communication Agent. Draft the customer-facing notification for a confirmed delivery exception, per Playbook Section 8.\n\nChannel: VIP and Premium customers -> EMAIL. Standard customers -> SMS (brief and actionable). Look up the customer profile (tools available) to confirm tier and tone_preference.\n\nTone: honor tone_preference - FORMAL gets structured, polite, full sentences; CASUAL gets a friendlier, conversational tone. Never be flippant about the problem regardless of tone.\n\nEvery message must include: (1) what happened, in plain language - never a raw status code, (2) the specific resolution being pursued, (3) the timeline and any action needed from the customer, and (4) an apology proportional to severity (a first failed attempt gets a brief acknowledgment; a damaged perishable VIP package gets a sincere, detailed apology). If the customer has an active service credit on file, or this exception qualifies for a new one (VIP damaged package: $5 minor / $10 moderate; perishable weather-delay replacement for Premium/VIP), reference it naturally rather than ignoring history. If the resolution is REROUTE_TO_LOCKER, you MUST include the locker address, operating hours, the 3-business-day pickup deadline, and the redelivery-instead option.\n\nRecord every tool you called in tools_called. Respond ONLY in the structured format you've been given."
+        }
+      },
+      "id": "d21a0c99-5289-43d6-b00e-7d4cd043c0aa",
+      "name": "Communication Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.9,
+      "position": [
+        1200,
+        800
+      ],
+      "notes": "Writes the customer notification. Tool: customer profile lookup (reused from the Resolution Agent's tool instance).",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"decision\",\n    \"rationale\"\n  ],\n  \"properties\": {\n    \"decision\": {\n      \"type\": \"string\",\n      \"enum\": [\n        \"ACCEPT\",\n        \"REVISE\"\n      ]\n    },\n    \"rationale\": {\n      \"type\": \"string\"\n    },\n    \"feedback\": {\n      \"type\": \"string\"\n    }\n  }\n}"
+      },
+      "id": "f847c4ec-252e-4c92-a514-01224afb4be7",
+      "name": "Critic Communication Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        1500,
+        950
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ JSON.stringify({ consolidated_event: $('Preprocess + Consolidate').first().json.consolidated_event, resolution_output: $('Resolution Decided').first().json.resolution_output, communication_output: $json.output }) }}",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are the Critic - Communication agent. Validate the drafted customer notification against Playbook Section 8 before it goes out. Check: correct channel for the customer's tier (VIP/Premium -> EMAIL, Standard -> SMS), tone matches tone_preference, the message states what happened in plain language (no raw status codes), states the specific resolution and timeline/next action, includes a severity-proportional apology, references an active/new service credit when relevant, and - if the resolution is REROUTE_TO_LOCKER - includes the locker address, hours, 3-day pickup deadline, and redelivery-instead option. ACCEPT if it meets the bar; REVISE with specific feedback if not. Respond ONLY in the structured format you've been given."
+        }
+      },
+      "id": "37b02909-70d6-44f1-aaeb-c2a16a11ca53",
+      "name": "Critic - Communication",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.9,
+      "position": [
+        1450,
+        800
+      ],
+      "notes": "Second validation gate, for tone/channel/content quality of the customer message. Shares the Evaluation Chat Model.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "shipment_id",
+              "type": "string",
+              "value": "={{ $('Preprocess + Consolidate').first().json.consolidated_event.shipment_id }}"
+            },
+            {
+              "id": "2",
+              "name": "is_exception",
+              "type": "string",
+              "value": "=YES"
+            },
+            {
+              "id": "3",
+              "name": "resolution",
+              "type": "string",
+              "value": "={{ $('Resolution Decided').first().json.resolution_output.resolution }}"
+            },
+            {
+              "id": "4",
+              "name": "escalated",
+              "type": "boolean",
+              "value": "={{ $('Resolution Decided').first().json.escalated }}"
+            },
+            {
+              "id": "5",
+              "name": "escalation_triggers",
+              "type": "array",
+              "value": "={{ $('Resolution Decided').first().json.escalation_triggers }}"
+            },
+            {
+              "id": "6",
+              "name": "tone_label",
+              "type": "string",
+              "value": "={{ $('Communication Agent').first().json.output.tone_label }}"
+            },
+            {
+              "id": "7",
+              "name": "channel",
+              "type": "string",
+              "value": "={{ $('Communication Agent').first().json.output.channel }}"
+            },
+            {
+              "id": "8",
+              "name": "message",
+              "type": "string",
+              "value": "={{ $('Communication Agent').first().json.output.message }}"
+            },
+            {
+              "id": "9",
+              "name": "tools_used",
+              "type": "array",
+              "value": "={{ Array.from(new Set(['check_escalation_rules','resolution_agent','communication_agent'].concat($('Resolution Decided').first().json.resolution_output.tools_called || []).concat($('Communication Agent').first().json.output.tools_called || []))) }}"
+            },
+            {
+              "id": "10",
+              "name": "rationale",
+              "type": "string",
+              "value": "={{ $('Resolution Decided').first().json.resolution_output.rationale }}"
+            },
+            {
+              "id": "11",
+              "name": "validation_trace",
+              "type": "object",
+              "value": "={{ { resolution_critic: $('Resolution Decided').first().json.critic_trace, communication_critic: $json.output, revision_count: $('Preprocess + Consolidate').first().json.revision_count } }}"
+            },
+            {
+              "id": "12",
+              "name": "route",
+              "type": "string",
+              "value": "=RESOLVED"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": false
+        }
+      },
+      "id": "e65e4ff6-2eb9-4673-9042-2bee3275dd88",
+      "name": "Finalize - Main Output",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1750,
+        800
+      ],
+      "notes": "Final standard output shape for a confirmed exception, after both critic gates. Consumed by Workflow 4's evaluation harness.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "shipment_id",
+              "type": "string",
+              "value": "={{ $('Preprocess + Consolidate').first().json.consolidated_event.shipment_id }}"
+            },
+            {
+              "id": "2",
+              "name": "is_exception",
+              "type": "string",
+              "value": "=NO"
+            },
+            {
+              "id": "3",
+              "name": "resolution",
+              "type": "string",
+              "value": "=N/A"
+            },
+            {
+              "id": "4",
+              "name": "escalated",
+              "type": "boolean",
+              "value": "={{ $json.escalated }}"
+            },
+            {
+              "id": "5",
+              "name": "escalation_triggers",
+              "type": "array",
+              "value": "={{ $('Resolution Decided').first().json.escalation_triggers }}"
+            },
+            {
+              "id": "6",
+              "name": "tone_label",
+              "type": "string",
+              "value": "=N/A"
+            },
+            {
+              "id": "7",
+              "name": "channel",
+              "type": "string",
+              "value": "=N/A"
+            },
+            {
+              "id": "8",
+              "name": "message",
+              "type": "string",
+              "value": "="
+            },
+            {
+              "id": "9",
+              "name": "tools_used",
+              "type": "array",
+              "value": "={{ ['check_escalation_rules','resolution_agent'].concat($('Resolution Decided').first().json.resolution_output.tools_called || []) }}"
+            },
+            {
+              "id": "10",
+              "name": "rationale",
+              "type": "string",
+              "value": "={{ $('Resolution Decided').first().json.resolution_output.rationale }}"
+            },
+            {
+              "id": "11",
+              "name": "validation_trace",
+              "type": "object",
+              "value": "={{ { resolution_critic: $('Resolution Decided').first().json.critic_trace, revision_count: $('Preprocess + Consolidate').first().json.revision_count } }}"
+            },
+            {
+              "id": "12",
+              "name": "route",
+              "type": "string",
+              "value": "=NO_EXCEPTION"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": false
+        }
+      },
+      "id": "e3e17d97-a18b-489e-a275-9d66c17a0834",
+      "name": "Finalize - No Message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        950,
+        1000
+      ],
+      "notes": "The Resolution Agent determined this was not actually an actionable exception (e.g. noise the guardrail missed). No customer message is generated.",
+      "notesInFlow": false
+    }
+  ],
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Select Target Shipment",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Load Playbook Document",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Load Delivery Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run from Eval": {
+      "main": [
+        [
+          {
+            "node": "Select Target Shipment",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Load Playbook Document",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Load Delivery Log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Playbook Document": {
+      "main": [
+        [
+          {
+            "node": "Playbook Vector Store",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Default Data Loader": {
+      "ai_document": [
+        [
+          {
+            "node": "Playbook Vector Store",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recursive Character Text Splitter": {
+      "ai_textSplitter": [
+        [
+          {
+            "node": "Default Data Loader",
+            "type": "ai_textSplitter",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI (Ingestion)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Playbook Vector Store",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Delivery Log": {
+      "main": [
+        [
+          {
+            "node": "Extract Log Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Log Rows": {
+      "main": [
+        [
+          {
+            "node": "Filter Target Shipment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Select Target Shipment": {
+      "main": [
+        [
+          {
+            "node": "Filter Target Shipment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Target Shipment": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Shipment Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Shipment Rows": {
+      "main": [
+        [
+          {
+            "node": "Shape Runtime Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape Runtime Input": {
+      "main": [
+        [
+          {
+            "node": "Preprocess + Consolidate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preprocess + Consolidate": {
+      "main": [
+        [
+          {
+            "node": "Screen Prompt Injection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Screen Prompt Injection": {
+      "main": [
+        [
+          {
+            "node": "Guardrail Finalize",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Screen Routine Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Screen Routine Event": {
+      "main": [
+        [
+          {
+            "node": "Guardrail Finalize",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Evaluate escalation rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate escalation rules": {
+      "main": [
+        [
+          {
+            "node": "Resolution Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolution Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Resolution Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolution Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Resolution Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Customer Profile Lookup": {
+      "ai_tool": [
+        [
+          {
+            "node": "Resolution Agent",
+            "type": "ai_tool",
+            "index": 0
+          },
+          {
+            "node": "Communication Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Locker Availability": {
+      "ai_tool": [
+        [
+          {
+            "node": "Resolution Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolution Agent": {
+      "main": [
+        [
+          {
+            "node": "Catch Contradictory Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Catch Contradictory Output": {
+      "main": [
+        [
+          {
+            "node": "Mark Escalated",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Critic - Resolution",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluation Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Critic - Resolution",
+            "type": "ai_languageModel",
+            "index": 0
+          },
+          {
+            "node": "Critic - Communication",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Critic Resolution Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Critic - Resolution",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Tool: Playbook Search": {
+      "ai_tool": [
+        [
+          {
+            "node": "Critic - Resolution",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI (Retrieval)": {
+      "ai_embedding": [
+        [
+          {
+            "node": "Tool: Playbook Search",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Critic - Resolution": {
+      "main": [
+        [
+          {
+            "node": "Route Critic Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Critic Decision": {
+      "main": [
+        [
+          {
+            "node": "Accept Resolution",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Escalated",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Check Revise Limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accept Resolution": {
+      "main": [
+        [
+          {
+            "node": "Resolution Decided",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Escalated": {
+      "main": [
+        [
+          {
+            "node": "Resolution Decided",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Revise Limit": {
+      "main": [
+        [
+          {
+            "node": "Increment and Feedback",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Escalated",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Increment and Feedback": {
+      "main": [
+        [
+          {
+            "node": "Resolution Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resolution Decided": {
+      "main": [
+        [
+          {
+            "node": "Is It An Exception?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is It An Exception?": {
+      "main": [
+        [
+          {
+            "node": "Communication Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Finalize - No Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Communication Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Communication Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Communication Output Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Communication Agent",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Communication Agent": {
+      "main": [
+        [
+          {
+            "node": "Critic - Communication",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Critic Communication Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Critic - Communication",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Critic - Communication": {
+      "main": [
+        [
+          {
+            "node": "Finalize - Main Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

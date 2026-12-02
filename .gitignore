@@ -1,0 +1,9 @@
+# Course-provided data (not redistributed)
+*.db
+*.csv
+*.pdf
+*.jsonl
+
+# Local / OS
+.DS_Store
+.env

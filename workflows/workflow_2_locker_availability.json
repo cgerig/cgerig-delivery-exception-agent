@@ -1,0 +1,213 @@
+{
+  "name": "Workflow 2 - Locker Availability (Tool)",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "id": "1",
+              "name": "zip_code",
+              "type": "string"
+            },
+            {
+              "id": "2",
+              "name": "package_size",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "843c270f-938d-449c-ab68-b7b5f3c4e17d",
+      "name": "When called by Agent",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -700,
+        0
+      ],
+      "notes": "Entry point for the tool. Called by the Resolution Agent in Workflow 3 as 'Tool: Locker Availability'. Input: zip_code (required), package_size (SMALL/MEDIUM/LARGE - used for the eligibility check below). If the Type dropdowns still render as 'Number' after import, just switch them to 'String' manually - a display quirk, not a functional blocker.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "command": "ZIP_CODE=\"{{ $json.zip_code }}\" python3 << 'PYEOF'\nimport sqlite3, json, os, glob\n\ndef list_tables(path):\n    try:\n        conn = sqlite3.connect(path)\n        c = conn.cursor()\n        c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\")\n        names = [r[0] for r in c.fetchall()]\n        conn.close()\n        return names\n    except Exception:\n        return []\n\ndef find_db(required_table):\n    candidates = []\n    for pattern in (\n        \"/data/*/files/customers.db\",\n        \"/data/*/files/**/customers.db\",\n        \"/data/**/customers.db\",\n        \"/home/**/customers.db\",\n        \"/files/**/customers.db\",\n        \"customers.db\",\n    ):\n        candidates.extend(glob.glob(pattern, recursive=True))\n    seen, ordered = set(), []\n    for c in candidates:\n        if c not in seen:\n            seen.add(c)\n            ordered.append(c)\n    tried = []\n    for path in ordered:\n        if not os.path.isfile(path):\n            continue\n        tables = list_tables(path)\n        tried.append({\"path\": path, \"tables\": tables})\n        if required_table in tables:\n            return path, tried\n    return None, tried\n\nzip_code = os.environ.get(\"ZIP_CODE\", \"\").strip()\nif not zip_code:\n    print(json.dumps({\"error\": \"zip_code is required\"}))\nelse:\n    db_path, tried = find_db(\"lockers\")\n    if not db_path:\n        print(json.dumps({\"error\": \"no customers.db on this filesystem has a 'lockers' table\", \"paths_tried\": tried}))\n    else:\n        conn = sqlite3.connect(db_path)\n        conn.row_factory = sqlite3.Row\n        c = conn.cursor()\n        c.execute(\"SELECT * FROM lockers WHERE zip_code = ?\", (zip_code,))\n        rows = c.fetchall()\n        conn.close()\n        print(json.dumps({\"db_path_used\": db_path, \"lockers\": [dict(r) for r in rows]}))\nPYEOF"
+      },
+      "id": "6bc05331-16de-42f9-963a-ff9760a5eeea",
+      "name": "Query Lockers",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        -400,
+        0
+      ],
+      "notes": "Self-locating DB lookup: tries a handful of common upload paths, then falls back to searching the filesystem for customers.db, so a wrong hardcoded path doesn't silently fail. Once you know the real path from testing, you can simplify this back down to a single sqlite3.connect(path) call if you prefer.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "lockers",
+              "type": "array",
+              "value": "={{ (() => { const r = JSON.parse($json.stdout || '{}'); return r.lockers || []; })() }}"
+            },
+            {
+              "id": "2",
+              "name": "db_debug",
+              "type": "string",
+              "value": "={{ (() => { const r = JSON.parse($json.stdout || '{}'); return r.error || ('used: ' + r.db_path_used); })() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "eea04eb3-985b-4d99-8ee5-fa840065f819",
+      "name": "Parse Locker Rows",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -100,
+        0
+      ],
+      "notes": "Converts the command's stdout JSON string into a real array field. db_debug surfaces which DB path was actually used (or the error) so mismatches are visible without digging into raw stdout - remove this field once you've confirmed the pipeline works.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "lockers",
+        "options": {}
+      },
+      "id": "a94c4334-5cd2-4843-a2c1-310009392089",
+      "name": "Split Lockers",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        200,
+        0
+      ],
+      "notes": "One item per locker so eligibility rules can be applied per-locker.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "eligible",
+              "type": "boolean",
+              "value": "={{ (({SMALL:1,MEDIUM:2,LARGE:3}[$json.max_package_size]||0) < ({SMALL:1,MEDIUM:2,LARGE:3}[$('When called by Agent').item.json.package_size]||0)) ? false : ($json.capacity_status==='FULL' ? false : (($json.capacity_status==='LIMITED' && $('When called by Agent').item.json.package_size!=='SMALL') ? false : true)) }}"
+            },
+            {
+              "id": "2",
+              "name": "reason",
+              "type": "string",
+              "value": "={{ (({SMALL:1,MEDIUM:2,LARGE:3}[$json.max_package_size]||0) < ({SMALL:1,MEDIUM:2,LARGE:3}[$('When called by Agent').item.json.package_size]||0)) ? ('Locker max '+$json.max_package_size+' < package '+$('When called by Agent').item.json.package_size) : ($json.capacity_status==='FULL' ? 'Locker is FULL' : (($json.capacity_status==='LIMITED' && $('When called by Agent').item.json.package_size!=='SMALL') ? 'Locker is LIMITED - only SMALL packages accepted' : 'Compatible')) }}"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": true
+        }
+      },
+      "id": "d6f142cb-1fb6-48ce-99f4-b462cb1fd6ca",
+      "name": "Apply Eligibility Rules",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        500,
+        0
+      ],
+      "notes": "Playbook Section 6 eligibility rules: package-size compatibility, capacity status (FULL/LIMITED/OPEN).",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "lockers",
+        "options": {}
+      },
+      "id": "3ea5cdd1-bc2f-4697-9996-195e98ac178a",
+      "name": "Aggregate Lockers",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        800,
+        0
+      ],
+      "notes": "Recombines the per-locker items into a single result object returned to the calling agent.",
+      "notesInFlow": false
+    }
+  ],
+  "connections": {
+    "When called by Agent": {
+      "main": [
+        [
+          {
+            "node": "Query Lockers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Query Lockers": {
+      "main": [
+        [
+          {
+            "node": "Parse Locker Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Locker Rows": {
+      "main": [
+        [
+          {
+            "node": "Split Lockers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Lockers": {
+      "main": [
+        [
+          {
+            "node": "Apply Eligibility Rules",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Eligibility Rules": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Lockers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

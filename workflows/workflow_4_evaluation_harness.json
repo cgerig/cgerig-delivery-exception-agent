@@ -1,0 +1,355 @@
+{
+  "name": "Workflow 4 - Evaluation Harness",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "5616492e-e8be-4359-9b98-f0b226d2f3f9",
+      "name": "When clicking Execute Workflow",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1200,
+        0
+      ],
+      "notes": "Trigger the evaluation run manually from the n8n editor.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "fileSelector": "/data/YOUR_N8N_FILES_DIR/ground_truth.csv",
+        "options": {}
+      },
+      "id": "f299ea53-1636-418f-b56d-ca8687bc4389",
+      "name": "Load Ground Truth File",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [
+        -1000,
+        0
+      ],
+      "notes": "Update the file path to match where ground_truth.csv was uploaded via 'Manage Files'.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "operation": "csv",
+        "options": {}
+      },
+      "id": "0230abf7-7179-4269-9aa2-4d39d9da682f",
+      "name": "Extract Ground Truth Rows",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1,
+      "position": [
+        -800,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// Build the canonical ground-truth row per shipment and the list of shipments to run.\n// Canonical = last row with is_exception === 'YES'; if none, the (last) NO row.\nconst rows = $input.all().map(i => i.json);\nconst byShip = {};\nfor (const r of rows) {\n  const sid = (r.shipment_id || '').trim();\n  if (!sid) continue;\n  (byShip[sid] = byShip[sid] || []).push(r);\n}\nconst out = [];\nfor (const sid of Object.keys(byShip)) {\n  const grp = byShip[sid];\n  const yes = grp.filter(r => String(r.is_exception).toUpperCase() === 'YES');\n  const canonical = yes.length ? yes[yes.length - 1] : grp[grp.length - 1];\n  out.push({ json: {\n    target_shipment_id: sid,\n    gt_is_exception: String(canonical.is_exception || '').toUpperCase(),\n    gt_resolution: canonical.expected_resolution,\n    gt_tone: canonical.expected_tone,\n    gt_should_escalate: String(canonical.should_escalate || '').toUpperCase(),\n  }});\n}\nreturn out;\n"
+      },
+      "id": "1272932b-6771-41d2-becd-e2576204f8e5",
+      "name": "Build cases",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -600,
+        0
+      ],
+      "notes": "ground_truth.csv can have multiple rows per shipment_id (e.g. a duplicate-scan NO row alongside the real YES row). This collapses each shipment down to one canonical expected outcome and the list of shipment_ids to run through the pipeline.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "source": "database",
+        "workflowId": {
+          "__rl": true,
+          "value": "REPLACE_WITH_WORKFLOW_3_ID",
+          "mode": "list",
+          "cachedResultName": "Workflow 3 - Main Runtime: Delivery Exception Pipeline"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "target_shipment_id": "={{ $json.target_shipment_id }}"
+          },
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "112ddd4e-6401-40d7-a183-9ed7127af0a0",
+      "name": "Run Main Pipeline",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -400,
+        0
+      ],
+      "notes": "Runs once per input item (one call per shipment_id from 'Build cases'), waiting for each Workflow 3 execution to finish before moving to the next. After importing, reselect Workflow 3 in the Workflow field and refresh Workflow Inputs.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-4o-mini",
+          "mode": "list",
+          "cachedResultName": "gpt-4o-mini"
+        },
+        "options": {}
+      },
+      "id": "bef3ca94-793c-4100-9943-d5ed452e39c6",
+      "name": "Judge Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -250,
+        150
+      ],
+      "notes": "Set your OpenAI credential on this node.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "schemaType": "manual",
+        "inputSchema": "{\n  \"type\": \"object\",\n  \"required\": [\n    \"coherence_score\",\n    \"justification\"\n  ],\n  \"properties\": {\n    \"coherence_score\": {\n      \"type\": \"number\",\n      \"minimum\": 1,\n      \"maximum\": 5\n    },\n    \"justification\": {\n      \"type\": \"string\"\n    }\n  }\n}"
+      },
+      "id": "4232c966-591d-4217-a521-320993920177",
+      "name": "Coherence Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [
+        -250,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are grading the REASONING TRAJECTORY COHERENCE of an automated delivery-exception decision, on a 1-5 scale (5 = the rationale is specific, internally consistent, cites the right playbook logic, and the resolution/escalation/tone all follow logically from it; 1 = the rationale is generic, self-contradictory, or doesn't support the resolution actually chosen). Judge coherence only - not whether you personally agree with the resolution.\n\nHere is the full pipeline result to grade:\n{{ JSON.stringify($json) }}\n\nGive a coherence_score and a one-to-two sentence justification.",
+        "hasOutputParser": true
+      },
+      "id": "d458a04c-fca2-4f15-84ca-69580b83e8d4",
+      "name": "Coherence Judge",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [
+        -400,
+        250
+      ],
+      "notes": "Basic LLM Chain used as an LLM-as-judge for the 'reasoning trajectory coherence' evaluation dimension.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "shipment_id",
+              "type": "string",
+              "value": "={{ $('Run Main Pipeline').item.json.shipment_id }}"
+            },
+            {
+              "id": "2",
+              "name": "is_exception",
+              "type": "string",
+              "value": "={{ $('Run Main Pipeline').item.json.is_exception }}"
+            },
+            {
+              "id": "3",
+              "name": "resolution",
+              "type": "string",
+              "value": "={{ $('Run Main Pipeline').item.json.resolution }}"
+            },
+            {
+              "id": "4",
+              "name": "escalated",
+              "type": "boolean",
+              "value": "={{ $('Run Main Pipeline').item.json.escalated }}"
+            },
+            {
+              "id": "5",
+              "name": "tone_label",
+              "type": "string",
+              "value": "={{ $('Run Main Pipeline').item.json.tone_label }}"
+            },
+            {
+              "id": "6",
+              "name": "coherence_score",
+              "type": "number",
+              "value": "={{ $json.output.coherence_score }}"
+            },
+            {
+              "id": "7",
+              "name": "coherence_justification",
+              "type": "string",
+              "value": "={{ $json.output.justification }}"
+            },
+            {
+              "id": "8",
+              "name": "tools_used",
+              "type": "array",
+              "value": "={{ $('Run Main Pipeline').item.json.tools_used }}"
+            },
+            {
+              "id": "9",
+              "name": "rationale",
+              "type": "string",
+              "value": "={{ $('Run Main Pipeline').item.json.rationale }}"
+            },
+            {
+              "id": "10",
+              "name": "validation_trace",
+              "type": "object",
+              "value": "={{ $('Run Main Pipeline').item.json.validation_trace || {} }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "62d66e94-221c-42c9-82fa-2dbfa075bcf1",
+      "name": "Combine Prediction and Coherence",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -100,
+        0
+      ],
+      "notes": "One flat record per shipment: the pipeline's prediction plus the coherence judge's score, ready for scoring against ground truth.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// Single evaluation pass over ALL shipment predictions.\nconst preds = $input.all().map(i => i.json);\nconst canon = $('Build cases').all().map(i => i.json);\nconst gtById = {};\nfor (const c of canon) gtById[c.target_shipment_id] = c;\n\nconst per = [];\nlet tcN=0, tcD=0, escN=0, escD=0, resN=0, resD=0, toneN=0, toneD=0, cohSum=0, cohCnt=0, tcallN=0, tcallD=0;\n\nfor (const p of preds) {\n  const sid = p.shipment_id;\n  const g = gtById[sid] || {};\n  const predExc = String(p.is_exception || '').toUpperCase();\n  const predRes = p.resolution || 'N/A';\n  const predTone = p.tone_label || 'N/A';\n  const predEsc = p.escalated === true || String(p.escalated).toLowerCase() === 'true';\n\n  const exc_match = predExc === g.gt_is_exception;\n  const res_match = (g.gt_is_exception === 'NO') ? (predRes === 'N/A') : (predRes === g.gt_resolution);\n  const tone_match = (g.gt_is_exception === 'NO') ? (predTone === 'N/A' || predTone === '') : (predTone === g.gt_tone);\n\n  let esc_match = null;\n  if (g.gt_should_escalate === 'YES' || g.gt_should_escalate === 'NO') {\n    esc_match = predEsc === (g.gt_should_escalate === 'YES');\n    escD++; if (esc_match) escN++;\n  }\n\n  // --- tool-call accuracy (notebook logic) ---\n  const tools = Array.isArray(p.tools_used) ? p.tools_used : [];\n  let tool_match;\n  if (tools.length === 0) {\n    tool_match = true; // noise/guardrail: nothing should run\n  } else {\n    const required = ['Tool_customer_profile_lookup','Tool_locker_availability','check_escalation_rules','resolution_agent'];\n    if (g.gt_is_exception === 'YES') required.push('communication_agent');\n    let ok = required.every(t => tools.includes(t));\n    if (g.gt_is_exception === 'NO') ok = ok && !tools.includes('communication_agent');\n    tool_match = ok;\n  }\n  tcallD++; if (tool_match) tcallN++;\n\n  const task_complete = exc_match && res_match && tone_match;\n  tcD++; if (task_complete) tcN++;\n  resD++; if (res_match) resN++;\n  toneD++; if (tone_match) toneN++;\n\n  const coh = Number(p.coherence_score);\n  if (!isNaN(coh)) { cohSum += coh; cohCnt++; }\n\n  per.push({\n    shipment_id: sid,\n    is_exception: `${predExc} / ${g.gt_is_exception}`,\n    resolution: `${predRes} / ${g.gt_resolution}`,\n    tone: `${predTone} / ${g.gt_tone}`,\n    escalate: `${predEsc} / ${g.gt_should_escalate}`,\n    tools_used: tools,\n    exc_match, res_match, tone_match, esc_match, tool_match,\n    task_complete,\n    coherence: isNaN(coh) ? null : coh,\n  });\n}\n\nconst pct = (n,d) => d ? Math.round((n/d)*1000)/10 : null;\nconst summary = {\n  n_shipments: preds.length,\n  task_completion_rate_pct: pct(tcN, tcD),\n  escalation_accuracy_pct: pct(escN, escD),\n  resolution_accuracy_pct: pct(resN, resD),\n  tone_accuracy_pct: pct(toneN, toneD),\n  tool_call_accuracy_pct: pct(tcallN, tcallD),\n  mean_coherence_1to5: cohCnt ? Math.round((cohSum/cohCnt)*100)/100 : null,\n};\n\nreturn [{ json: { summary, per_shipment: per } }];\n",
+        "mode": "runOnceForAllItems"
+      },
+      "id": "a3265d73-c540-4ec1-9e2f-6c0362dfbf5d",
+      "name": "Evaluate All (metrics)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        200,
+        0
+      ],
+      "notes": "Scores every shipment prediction against ground truth and produces the five-dimension summary: task completion rate, escalation accuracy, tool-call accuracy, (resolution/tone accuracy as supporting detail), and mean reasoning-trajectory coherence. Latency should be captured separately via n8n's execution list / Workflow 3's own start/end timestamps for the fifth KPI (end-to-end latency).",
+      "notesInFlow": false
+    }
+  ],
+  "connections": {
+    "When clicking Execute Workflow": {
+      "main": [
+        [
+          {
+            "node": "Load Ground Truth File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Ground Truth File": {
+      "main": [
+        [
+          {
+            "node": "Extract Ground Truth Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Ground Truth Rows": {
+      "main": [
+        [
+          {
+            "node": "Build cases",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build cases": {
+      "main": [
+        [
+          {
+            "node": "Run Main Pipeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run Main Pipeline": {
+      "main": [
+        [
+          {
+            "node": "Coherence Judge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Coherence Judge": {
+      "main": [
+        [
+          {
+            "node": "Combine Prediction and Coherence",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine Prediction and Coherence": {
+      "main": [
+        [
+          {
+            "node": "Evaluate All (metrics)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Judge Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Coherence Judge",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Coherence Parser": {
+      "ai_outputParser": [
+        [
+          {
+            "node": "Coherence Judge",
+            "type": "ai_outputParser",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

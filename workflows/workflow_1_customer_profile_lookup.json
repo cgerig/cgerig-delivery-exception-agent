@@ -1,0 +1,113 @@
+{
+  "name": "Workflow 1 - Customer Profile Lookup (Tool)",
+  "nodes": [
+    {
+      "parameters": {
+        "inputSource": "workflowInputs",
+        "workflowInputs": {
+          "values": [
+            {
+              "id": "1",
+              "name": "customer_id",
+              "type": "string"
+            },
+            {
+              "id": "2",
+              "name": "include_pii",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "id": "50bedd0d-3608-433d-93e0-a89cfd8154c4",
+      "name": "When called by Agent",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -400,
+        0
+      ],
+      "notes": "Entry point for the tool. Called by the Resolution / Communication agents in Workflow 3 as 'Tool: Customer Profile Lookup'. Input: customer_id (required), include_pii ('true' to keep the name field, otherwise it is redacted). If the Type dropdowns render as 'Number' after import, switch them to 'String' manually.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "command": "CUSTOMER_ID=\"{{ $json.customer_id }}\" python3 << 'PYEOF'\nimport sqlite3, json, os, glob\n\ndef list_tables(path):\n    try:\n        conn = sqlite3.connect(path)\n        c = conn.cursor()\n        c.execute(\"SELECT name FROM sqlite_master WHERE type='table'\")\n        names = [r[0] for r in c.fetchall()]\n        conn.close()\n        return names\n    except Exception:\n        return []\n\ndef find_db(required_table):\n    candidates = []\n    for pattern in (\n        \"/data/*/files/customers.db\",\n        \"/data/*/files/**/customers.db\",\n        \"/data/**/customers.db\",\n        \"/home/**/customers.db\",\n        \"/files/**/customers.db\",\n        \"customers.db\",\n    ):\n        candidates.extend(glob.glob(pattern, recursive=True))\n    seen, ordered = set(), []\n    for c in candidates:\n        if c not in seen:\n            seen.add(c)\n            ordered.append(c)\n    tried = []\n    for path in ordered:\n        if not os.path.isfile(path):\n            continue\n        tables = list_tables(path)\n        tried.append({\"path\": path, \"tables\": tables})\n        if required_table in tables:\n            return path, tried\n    return None, tried\n\nraw_customer_id = os.environ.get(\"CUSTOMER_ID\", \"\")\n# Strip whitespace AND any stray quote characters the agent's tool call might have wrapped around the value.\ncustomer_id = raw_customer_id.strip().strip('\"').strip(\"'\").strip()\nif not customer_id or customer_id.lower() in (\"null\", \"none\", \"undefined\"):\n    print(json.dumps({\"error\": \"customer_id is required (received: \" + repr(raw_customer_id) + \" - check that the trigger node has real test data, not an unresolved null)\"}))\nelse:\n    db_path, tried = find_db(\"customers\")\n    if not db_path:\n        print(json.dumps({\"error\": \"no customers.db on this filesystem has a 'customers' table\", \"paths_tried\": tried}))\n    else:\n        conn = sqlite3.connect(db_path)\n        conn.row_factory = sqlite3.Row\n        c = conn.cursor()\n        try:\n            c.execute(\"SELECT * FROM customers WHERE customer_id = ?\", (customer_id,))\n            row = c.fetchone()\n            if row is None:\n                # Retry ignoring case/whitespace, in case the seed data (or the value the agent passed) has\n                # stray formatting - this silently fixes the common version of this bug instead of hard-failing.\n                c.execute(\"SELECT * FROM customers WHERE UPPER(TRIM(customer_id)) = UPPER(TRIM(?))\", (customer_id,))\n                row = c.fetchone()\n            if row is None:\n                # Genuinely not found - return enough diagnostics to tell a data problem from a formatting\n                # problem at a glance, instead of a bare \"not found\" that gives no next step.\n                c.execute(\"SELECT customer_id FROM customers LIMIT 10\")\n                sample_ids = [r[0] for r in c.fetchall()]\n                c.execute(\"SELECT COUNT(*) FROM customers\")\n                total = c.fetchone()[0]\n                print(json.dumps({\n                    \"error\": \"customer not found\",\n                    \"customer_id_received_raw\": raw_customer_id,\n                    \"customer_id_used_for_lookup\": customer_id,\n                    \"db_path_used\": db_path,\n                    \"total_customers_in_table\": total,\n                    \"sample_customer_ids\": sample_ids\n                }))\n            else:\n                print(json.dumps({\"db_path_used\": db_path, \"customer\": dict(row)}))\n        except sqlite3.OperationalError as e:\n            c.execute(\"PRAGMA table_info(customers)\")\n            columns = [r[1] for r in c.fetchall()]\n            print(json.dumps({\"error\": \"query failed: \" + str(e), \"db_path_used\": db_path, \"customers_table_columns\": columns}))\n        conn.close()\nPYEOF"
+      },
+      "id": "3670548a-06ce-4f53-9c07-30549adc38cc",
+      "name": "Look up Customer",
+      "type": "n8n-nodes-base.executeCommand",
+      "typeVersion": 1,
+      "position": [
+        -100,
+        0
+      ],
+      "notes": "Self-locating DB lookup: tries common upload paths, then falls back to searching the filesystem for customers.db, so a wrong hardcoded path doesn't silently return nothing.",
+      "notesInFlow": false
+    },
+    {
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "customer_profile",
+              "type": "object",
+              "value": "={{ (() => { const r = JSON.parse($json.stdout || '{}'); const profile = r.customer || {}; if (String($('When called by Agent').item.json.include_pii) !== 'true') { delete profile.name; } return profile; })() }}"
+            },
+            {
+              "id": "2",
+              "name": "db_debug",
+              "type": "string",
+              "value": "={{ (() => { const r = JSON.parse($json.stdout || '{}'); return r.error ? JSON.stringify(r) : ('used: ' + r.db_path_used); })() }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "718f9ee6-e762-4152-871a-23ee19a07554",
+      "name": "Format and Redact PII",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        200,
+        0
+      ],
+      "notes": "Builds the tool's return object. Deletes the customer name unless include_pii === 'true' was explicitly requested by the calling agent. db_debug surfaces the full diagnostic payload (db path used, or - on a 'not found' - the raw/cleaned customer_id, total row count, and a sample of real customer_ids) so a formatting mismatch is visible at a glance instead of a bare error string. Remove once confirmed working.",
+      "notesInFlow": false
+    }
+  ],
+  "connections": {
+    "When called by Agent": {
+      "main": [
+        [
+          {
+            "node": "Look up Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Look up Customer": {
+      "main": [
+        [
+          {
+            "node": "Format and Redact PII",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
